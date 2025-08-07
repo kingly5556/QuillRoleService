@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <title>Test RAG API with Upload and Ask</title>
+  <style>
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .personality-detail {
+      background: #f7f7f7;
+      border: 1px solid #ccc;
+      padding: 8px;
+      margin-bottom: 10px;
+      font-size: 0.95em;
+    }
+
+    .label {
+      font-weight: bold;
+    }
+
+    textarea,
+    input,
+    select {
+      font-size: 1em;
+    }
+
+    button {
+      font-size: 1em;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+
+<body>
+  <h2>ทดสอบ Analyze API (POST /aichat)</h2>
+  <label>Personality:</label><br />
+  <select id="personalitySelect"></select>
+  <div id="personalityDetail" class="personality-detail" style="display:none"></div>
+
+  <label>Content:</label><br />
+  <textarea id="analyzeContent" rows="5" cols="60"></textarea><br /><br />
+
+  <button onclick="analyzeContent()">วิเคราะห์</button>
+  <div id="analyzeStatus"></div>
+
+  <script>
+    let personalityMap = {};
+    let loadedPersonalities = [];
+
+    async function fetchPersonalities() {
+      const select = document.getElementById("personalitySelect");
+      select.innerHTML = "<option>Loading...</option>";
+      personalityMap = {};
+      loadedPersonalities = [];
+      try {
+        const res = await fetch("http://localhost:8000/api/personalities");
+        const data = await res.json();
+        select.innerHTML = "";
+        if (Array.isArray(data.personalities)) {
+          data.personalities.forEach(p => {
+            const opt = document.createElement("option");
+            opt.value = p;
+            opt.textContent = p;
+            select.appendChild(opt);
+            loadedPersonalities.push(p);
+          });
+        } else if (typeof data.personalities === "object") {
+          Object.entries(data.personalities).forEach(([k, v]) => {
+            const opt = document.createElement("option");
+            opt.value = v.name;
+            opt.textContent = v.name;
+            select.appendChild(opt);
+            personalityMap[v.name] = v;
+            loadedPersonalities.push(v.name);
+          });
+        }
+        // เลือก personality แรกโดยอัตโนมัติ
+        if (select.options.length > 0) {
+          select.selectedIndex = 0;
+          showPersonalityDetail(select.value);
+        }
+      } catch (e) {
+        select.innerHTML = "<option>Error loading</option>";
+      }
+    }
+
+    document.getElementById("personalitySelect").addEventListener("change", function() {
+      showPersonalityDetail(this.value);
+    });
+
+    function showPersonalityDetail(name) {
+      if (personalityMap[name]) {
+        const p = personalityMap[name];
+        let html = `<div><span class="label">Traits:</span> ${p.traits}</div>`;
+        if (Array.isArray(p.perspective)) {
+          html += `<div><span class="label">Perspective:</span><ul>`;
+          p.perspective.forEach(item => html += `<li>${item}</li>`);
+          html += `</ul></div>`;
+        }
+        document.getElementById("personalityDetail").innerHTML = html;
+        document.getElementById("personalityDetail").style.display = "";
+      } else {
+        document.getElementById("personalityDetail").style.display = "none";
+        document.getElementById("personalityDetail").innerHTML = "";
+      }
+    }
+
+    async function analyzeContent() {
+      const select = document.getElementById("personalitySelect");
+      const personality = select.value;
+      const content = document.getElementById("analyzeContent").value.trim();
+      const statusDiv = document.getElementById("analyzeStatus");
+      statusDiv.textContent = "";
+
+      if (!personality || !content) {
+        statusDiv.textContent = "กรุณาเลือก Personality และกรอก Content ให้ครบ";
+        return;
+      }
+      if (!loadedPersonalities.includes(personality)) {
+        statusDiv.textContent = "กรุณาเลือก Personality จากรายการที่กำหนด";
+        return;
+      }
+
+      statusDiv.innerHTML = `<div><span class="label">AI วิเคราะห์:</span></div><pre id="streamResult"></pre>`;
+      const resultPre = document.getElementById("streamResult");
+      resultPre.textContent = "";
+
+      try {
+        const response = await fetch("http://localhost:8000/api/aichat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ personality: personality, content: content })
+        });
+
+        if (!response.ok) {
+          statusDiv.textContent = `Error: ${response.status} ${response.statusText}`;
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          resultPre.textContent += decoder.decode(value, { stream: true });
+          window.scrollTo(0, document.body.scrollHeight);
+        }
+      } catch (error) {
+        statusDiv.textContent = `Fetch error: ${error.message}`;
+      }
+    }
+
+    // โหลด personalities อัตโนมัติเมื่อเปิดหน้า
+    window.addEventListener("DOMContentLoaded", fetchPersonalities);
+  </script>
+</body>
+
+</html>
